@@ -3,18 +3,18 @@
 Обработка Excel-файлов с месячными данными и их консолидация в годовой отчет
 """
 
-import streamlit as st
-import pandas as pd
-from pathlib import Path
-from datetime import datetime
+import logging
 import re
+import tempfile
 import warnings
 import zipfile
-import tempfile
-import os
-import logging
-from typing import List, Optional, Tuple, Dict
 from contextlib import contextmanager
+from datetime import datetime
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+import pandas as pd
+import streamlit as st
 
 # ==========================
 # КОНСТАНТЫ И НАСТРОЙКИ
@@ -24,12 +24,21 @@ CONFIG = {
     "KEY_COLUMN": "ФИО",
     "MAX_COLUMNS": 50,
     "MONTHS": {
-        "ЯНВАРЬ": 1, "ФЕВРАЛЬ": 2, "МАРТ": 3, "АПРЕЛЬ": 4,
-        "МАЙ": 5, "ИЮНЬ": 6, "ИЮЛЬ": 7, "АВГУСТ": 8,
-        "СЕНТЯБРЬ": 9, "ОКТЯБРЬ": 10, "НОЯБРЬ": 11, "ДЕКАБРЬ": 12
+        "ЯНВАРЬ": 1,
+        "ФЕВРАЛЬ": 2,
+        "МАРТ": 3,
+        "АПРЕЛЬ": 4,
+        "МАЙ": 5,
+        "ИЮНЬ": 6,
+        "ИЮЛЬ": 7,
+        "АВГУСТ": 8,
+        "СЕНТЯБРЬ": 9,
+        "ОКТЯБРЬ": 10,
+        "НОЯБРЬ": 11,
+        "ДЕКАБРЬ": 12,
     },
     "ALLOWED_EXTENSIONS": [".xlsx", ".xls"],
-    "MAX_FILE_SIZE_MB": 50
+    "MAX_FILE_SIZE_MB": 50,
 }
 
 
@@ -38,11 +47,8 @@ def setup_logging() -> logging.Logger:
     """Настройка логирования"""
     logging.basicConfig(
         level=logging.INFO,
-        format='%(asctime)s - %(levelname)s - %(message)s',
-        handlers=[
-            logging.FileHandler('excel_processor.log', encoding='utf-8'),
-            logging.StreamHandler()
-        ]
+        format="%(asctime)s - %(levelname)s - %(message)s",
+        handlers=[logging.FileHandler("excel_processor.log", encoding="utf-8"), logging.StreamHandler()],
     )
     return logging.getLogger(__name__)
 
@@ -58,13 +64,16 @@ warnings.filterwarnings("ignore", category=UserWarning, module="openpyxl")
 # КЛАССЫ ИСКЛЮЧЕНИЙ
 # ==========================
 
+
 class DataValidationError(Exception):
     """Класс для ошибок валидации данных"""
+
     pass
 
 
 class FileProcessingError(Exception):
     """Класс для ошибок обработки файлов"""
+
     pass
 
 
@@ -72,15 +81,13 @@ class FileProcessingError(Exception):
 # ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ
 # ==========================
 
+
 @contextmanager
 def st_progress_context(label: str, total: int = 100):
     """Контекстный менеджер для отображения прогресса"""
     progress_bar = st.progress(0, text=label)
     try:
-        yield lambda current, text=None: progress_bar.progress(
-            current / total if total > 0 else 0,
-            text=text or label
-        )
+        yield lambda current, text=None: progress_bar.progress(current / total if total > 0 else 0, text=text or label)
     finally:
         progress_bar.empty()
 
@@ -123,6 +130,7 @@ def extract_zip_to_temp(uploaded_zip) -> Optional[Path]:
             st.error("❌ Загруженный файл не является валидным ZIP-архивом")
             # Очищаем временную директорию
             import shutil
+
             shutil.rmtree(temp_dir, ignore_errors=True)
             return None
 
@@ -140,36 +148,44 @@ def extract_zip_to_temp(uploaded_zip) -> Optional[Path]:
     except zipfile.BadZipFile:
         st.error("❌ Ошибка: поврежденный ZIP-архив")
         # Очищаем временную директорию, если она была создана
-        if 'temp_dir' in locals():
+        if "temp_dir" in locals():
             import shutil
+
             shutil.rmtree(temp_dir, ignore_errors=True)
         return None
     except Exception as e:
         st.error(f"❌ Ошибка при распаковке ZIP: {e}")
         # Очищаем временную директорию, если она была создана
-        if 'temp_dir' in locals():
+        if "temp_dir" in locals():
             import shutil
+
             shutil.rmtree(temp_dir, ignore_errors=True)
         return None
+
 
 def find_year_folders(base_dir: Path) -> List[str]:
     """Поиск папок с годами"""
     try:
         years = [
-            p.name for p in base_dir.iterdir()
-            if p.is_dir() and p.name.isdigit() and len(p.name) == 4
-               and 2000 <= int(p.name) <= 2100  # Реалистичный диапазон лет
+            p.name
+            for p in base_dir.iterdir()
+            if p.is_dir()
+            and p.name.isdigit()
+            and len(p.name) == 4
+            and 2000 <= int(p.name) <= 2100  # Реалистичный диапазон лет
         ]
 
         if not years:
             st.warning("📂 Не найдено папок с годами (формат: YYYY)")
-            st.info("**Пример правильной структуры:**\n"
-                    "```\n"
-                    "📁 Ваша_папка/\n"
-                    "  ├── 📁 2024/\n"
-                    "  ├── 📁 2025/\n"
-                    "  └── 📁 2026/\n"
-                    "```")
+            st.info(
+                "**Пример правильной структуры:**\n"
+                "```\n"
+                "📁 Ваша_папка/\n"
+                "  ├── 📁 2024/\n"
+                "  ├── 📁 2025/\n"
+                "  └── 📁 2026/\n"
+                "```"
+            )
             st.stop()
 
         return sorted(years, reverse=True)  # Сначала новые года
@@ -188,22 +204,22 @@ def clean_dataframe(df: pd.DataFrame) -> pd.DataFrame:
     original_columns = len(df.columns)
 
     # Удаляем полностью пустые столбцы
-    df = df.dropna(axis=1, how='all')
+    df = df.dropna(axis=1, how="all")
 
     # Удаляем Unnamed столбцы
-    unnamed_pattern = r'^Unnamed:|^unnamed'
+    unnamed_pattern = r"^Unnamed:|^unnamed"
     df = df.loc[:, ~df.columns.astype(str).str.contains(unnamed_pattern, na=False, regex=True)]
 
     # Удаляем столбцы с пустыми строками
-    str_cols = df.select_dtypes(include=['object']).columns
+    str_cols = df.select_dtypes(include=["object"]).columns
     for col in str_cols:
-        if df[col].astype(str).str.strip().eq('').all():
-            df = df.drop(columns=[col], errors='ignore')
+        if df[col].astype(str).str.strip().eq("").all():
+            df = df.drop(columns=[col], errors="ignore")
 
     # Ограничиваем количество столбцов
     if len(df.columns) > CONFIG["MAX_COLUMNS"]:
         logger.warning(f"Превышено максимальное количество столбцов: {len(df.columns)}")
-        df = df.iloc[:, :CONFIG["MAX_COLUMNS"]]
+        df = df.iloc[:, : CONFIG["MAX_COLUMNS"]]
 
     # Удаляем полностью пустые строки
     df = df.dropna(how="all")
@@ -223,16 +239,17 @@ def find_fio_column(df: pd.DataFrame) -> Optional[str]:
 
     # Поиск по различным вариантам написания (с приоритетом)
     fio_patterns_priority = [
-        (r'фио\b', 1), (r'ф\.и\.о\.?', 2), (r'фам(илия)?\b', 3),
-        (r'фамилия и.?о.?', 4), (r'full.?name', 5), (r'name', 6)
+        (r"фио\b", 1),
+        (r"ф\.и\.о\.?", 2),
+        (r"фам(илия)?\b", 3),
+        (r"фамилия и.?о.?", 4),
+        (r"full.?name", 5),
+        (r"name", 6),
     ]
 
     found_columns = []
     for pattern, priority in fio_patterns_priority:
-        matches = [
-            col for col in df.columns
-            if re.search(pattern, str(col), re.IGNORECASE)
-        ]
+        matches = [col for col in df.columns if re.search(pattern, str(col), re.IGNORECASE)]
         for match in matches:
             found_columns.append((match, priority))
 
@@ -260,10 +277,10 @@ def validate_excel_file(file_path: Path) -> Tuple[bool, str]:
             return False, f"Неподдерживаемое расширение файла: {file_path.suffix}"
 
         # Быстрая проверка формата (только для .xlsx)
-        if file_path.suffix.lower() == '.xlsx':
-            with open(file_path, 'rb') as f:
+        if file_path.suffix.lower() == ".xlsx":
+            with open(file_path, "rb") as f:
                 header = f.read(4)
-                if header != b'PK\x03\x04':
+                if header != b"PK\x03\x04":
                     return False, "Неверный формат Excel файла"
 
         return True, "OK"
@@ -276,6 +293,7 @@ def validate_excel_file(file_path: Path) -> Tuple[bool, str]:
 # КЛАСС ДЛЯ ОБРАБОТКИ ФАЙЛОВ
 # ==========================
 
+
 class ExcelFileProcessor:
     """Класс для обработки Excel файлов"""
 
@@ -285,16 +303,16 @@ class ExcelFileProcessor:
         self.month_pattern = re.compile("|".join(CONFIG["MONTHS"].keys()))
 
         # Инициализация session state
-        if 'processed_files' not in st.session_state:
+        if "processed_files" not in st.session_state:
             st.session_state.processed_files = []
-        if 'final_report' not in st.session_state:
+        if "final_report" not in st.session_state:
             st.session_state.final_report = None
 
     def extract_month_from_filename(self, filename: str) -> Optional[Tuple[str, int]]:
         """Извлечение месяца из названия файла"""
         try:
             # Очищаем имя файла
-            name_clean = Path(filename).stem.split('(')[0].strip().upper()
+            name_clean = Path(filename).stem.split("(")[0].strip().upper()
             match = self.month_pattern.search(name_clean)
 
             if match:
@@ -330,10 +348,7 @@ class ExcelFileProcessor:
 
             # Очистка и фильтрация ФИО
             df[fio_column] = (
-                df[fio_column]
-                .astype(str)
-                .str.strip()
-                .replace(['nan', 'NaN', 'None', 'null', 'NULL', ''], pd.NA)
+                df[fio_column].astype(str).str.strip().replace(["nan", "NaN", "None", "null", "NULL", ""], pd.NA)
             )
 
             # Удаляем строки с пустыми ФИО
@@ -348,14 +363,10 @@ class ExcelFileProcessor:
                 logger.info(f"Удалено {before_count - after_count} строк с пустыми ФИО")
 
             # Обработка даты рождения
-            birth_date_columns = [col for col in df.columns if 'рожд' in str(col).lower()]
+            birth_date_columns = [col for col in df.columns if "рожд" in str(col).lower()]
             for col in birth_date_columns:
                 try:
-                    df[col] = pd.to_datetime(
-                        df[col],
-                        errors='coerce',
-                        dayfirst=True
-                    ).dt.strftime("%d.%m.%Y")
+                    df[col] = pd.to_datetime(df[col], errors="coerce", dayfirst=True).dt.strftime("%d.%m.%Y")
                 except Exception:
                     pass  # Игнорируем ошибки преобразования
 
@@ -387,7 +398,7 @@ class ExcelFileProcessor:
 
             # Читаем Excel файл
             try:
-                excel = pd.ExcelFile(file_path, engine='openpyxl')
+                excel = pd.ExcelFile(file_path, engine="openpyxl")
             except Exception as e:
                 logger.error(f"Ошибка чтения Excel файла {file_path.name}: {e}")
                 return None
@@ -418,7 +429,7 @@ class ExcelFileProcessor:
                         excel,
                         sheet_name=sheet_name,
                         dtype=str,  # Читаем все как строки для сохранения форматов
-                        na_values=['', ' ', 'nan', 'NaN', 'None', 'null']
+                        na_values=["", " ", "nan", "NaN", "None", "null"],
                     )
                 except Exception as e:
                     logger.warning(f"Ошибка чтения листа {sheet_name} в {file_path.name}: {e}")
@@ -480,10 +491,9 @@ class ExcelFileProcessor:
                 existing_ext = existing_file.suffix.lower()
                 current_ext = file_path.suffix.lower()
 
-
-                if (current_ext == '.xlsx' and existing_ext == '.xls') or \
-                        (current_ext == existing_ext and
-                         file_path.stat().st_mtime > existing_file.stat().st_mtime):
+                if (current_ext == ".xlsx" and existing_ext == ".xls") or (
+                    current_ext == existing_ext and file_path.stat().st_mtime > existing_file.stat().st_mtime
+                ):
                     logger.info(f"Выбран {file_path.name} вместо {existing_file.name} для месяца {month_name}")
                     month_to_file[month_name] = file_path
             else:
@@ -504,7 +514,7 @@ class ExcelFileProcessor:
                 sorted_files.append(month_to_file[month])
 
         if not sorted_files:
-            st.warning(f"📭 Не найдено файлов с названиями месяцев")
+            st.warning("📭 Не найдено файлов с названиями месяцев")
             return {}
 
         # Создаем папку для результатов
@@ -545,7 +555,7 @@ class ExcelFileProcessor:
                     # Сохраняем результат
                     output_file = output_dir / f"Результат_{month_name}.xlsx"
                     try:
-                        result_df.to_excel(output_file, index=False, engine='openpyxl')
+                        result_df.to_excel(output_file, index=False, engine="openpyxl")
                         results[month_name] = output_file
                         processed_count += 1
 
@@ -599,22 +609,26 @@ class ExcelFileProcessor:
                 stats_data = []
                 for month_name, file_path in results.items():
                     try:
-                        df = pd.read_excel(file_path, engine='openpyxl')
-                        stats_data.append({
-                            "Месяц": month_name,
-                            "Строк": len(df),
-                            "Столбцов": len(df.columns),
-                            "Дней": df["Дата"].nunique() if "Дата" in df.columns else 0,
-                            "Размер файла": f"{file_path.stat().st_size / 1024:.1f} KB"
-                        })
-                    except:
-                        stats_data.append({
-                            "Месяц": month_name,
-                            "Строк": "Ошибка",
-                            "Столбцов": "Ошибка",
-                            "Дней": "Ошибка",
-                            "Размер файла": "Ошибка"
-                        })
+                        df = pd.read_excel(file_path, engine="openpyxl")
+                        stats_data.append(
+                            {
+                                "Месяц": month_name,
+                                "Строк": len(df),
+                                "Столбцов": len(df.columns),
+                                "Дней": df["Дата"].nunique() if "Дата" in df.columns else 0,
+                                "Размер файла": f"{file_path.stat().st_size / 1024:.1f} KB",
+                            }
+                        )
+                    except Exception:
+                        stats_data.append(
+                            {
+                                "Месяц": month_name,
+                                "Строк": "Ошибка",
+                                "Столбцов": "Ошибка",
+                                "Дней": "Ошибка",
+                                "Размер файла": "Ошибка",
+                            }
+                        )
 
                 if stats_data:
                     stats_df = pd.DataFrame(stats_data)
@@ -659,7 +673,7 @@ class ExcelFileProcessor:
         with st_progress_context("📥 Загрузка файлов...", len(files)) as update_progress:
             for i, file in enumerate(files):
                 try:
-                    df = pd.read_excel(file, engine='openpyxl')
+                    df = pd.read_excel(file, engine="openpyxl")
 
                     # Проверяем наличие необходимых колонок
                     fio_col = find_fio_column(df)
@@ -685,17 +699,13 @@ class ExcelFileProcessor:
                 # Сортируем по дате
                 if "Дата" in final_df.columns:
                     # Создаем временную колонку для сортировки
-                    final_df["Дата_сорт"] = pd.to_datetime(
-                        final_df["Дата"],
-                        format="%d.%m.%Y",
-                        errors='coerce'
-                    )
-                    final_df = final_df.sort_values("Дата_сорт", na_position='first')
+                    final_df["Дата_сорт"] = pd.to_datetime(final_df["Дата"], format="%d.%m.%Y", errors="coerce")
+                    final_df = final_df.sort_values("Дата_сорт", na_position="first")
                     final_df = final_df.drop(columns=["Дата_сорт"])
 
                 # Сохраняем итоговый файл
                 output_file = result_dir / f"ИТОГ_{self.year}.xlsx"
-                final_df.to_excel(output_file, index=False, engine='openpyxl')
+                final_df.to_excel(output_file, index=False, engine="openpyxl")
 
                 # Сохраняем в session state
                 st.session_state.final_report = output_file
@@ -710,7 +720,7 @@ class ExcelFileProcessor:
     def display_report_statistics(self, report_path: Path):
         """Отображение статистики отчета"""
         try:
-            df = pd.read_excel(report_path, engine='openpyxl')
+            df = pd.read_excel(report_path, engine="openpyxl")
 
             st.success(f"""
             🎊 **Итоговый отчет создан!**
@@ -747,23 +757,17 @@ class ExcelFileProcessor:
                 # Информация о периоде
                 if "Дата" in df.columns:
                     st.subheader("📅 Период данных")
-                    dates = pd.to_datetime(df["Дата"], format="%d.%m.%Y", errors='coerce')
+                    dates = pd.to_datetime(df["Дата"], format="%d.%m.%Y", errors="coerce")
                     valid_dates = dates.dropna()
 
                     if not valid_dates.empty:
                         col_start, col_end, col_days = st.columns(3)
 
                         with col_start:
-                            st.metric(
-                                "Начало",
-                                valid_dates.min().strftime("%d.%m.%Y")
-                            )
+                            st.metric("Начало", valid_dates.min().strftime("%d.%m.%Y"))
 
                         with col_end:
-                            st.metric(
-                                "Конец",
-                                valid_dates.max().strftime("%d.%m.%Y")
-                            )
+                            st.metric("Конец", valid_dates.max().strftime("%d.%m.%Y"))
 
                         with col_days:
                             total_days = (valid_dates.max() - valid_dates.min()).days + 1
@@ -776,19 +780,12 @@ class ExcelFileProcessor:
                     non_null = df[col].notna().sum()
                     total = len(df)
                     percentage = (non_null / total * 100) if total > 0 else 0
-                    completeness_data.append({
-                        "Столбец": col,
-                        "Заполнено": non_null,
-                        "Всего": total,
-                        "%": f"{percentage:.1f}%"
-                    })
+                    completeness_data.append(
+                        {"Столбец": col, "Заполнено": non_null, "Всего": total, "%": f"{percentage:.1f}%"}
+                    )
 
                 completeness_df = pd.DataFrame(completeness_data)
-                st.dataframe(
-                    completeness_df,
-                    use_container_width=True,
-                    hide_index=True
-                )
+                st.dataframe(completeness_df, use_container_width=True, hide_index=True)
 
             # Кнопка скачивания
             with open(report_path, "rb") as f:
@@ -798,7 +795,7 @@ class ExcelFileProcessor:
                     file_name=report_path.name,
                     mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     type="primary",
-                    use_container_width=True
+                    use_container_width=True,
                 )
 
         except Exception as e:
@@ -809,6 +806,7 @@ class ExcelFileProcessor:
 # ОСНОВНОЕ ПРИЛОЖЕНИЕ
 # ==========================
 
+
 def main():
     """Основная функция приложения"""
 
@@ -817,7 +815,7 @@ def main():
         page_title="📊 Обработка Excel-файлов (Месяцы → Год)",
         page_icon="📊",
         layout="wide",
-        initial_sidebar_state="expanded"
+        initial_sidebar_state="expanded",
     )
 
     # Заголовок
@@ -831,11 +829,7 @@ def main():
         st.header("⚙️ Настройки")
 
         # Выбор режима загрузки
-        mode = st.radio(
-            "**Выберите источник данных:**",
-            ["🖥 Локальная директория", "☁️ Загрузка ZIP-архива"],
-            index=0
-        )
+        mode = st.radio("**Выберите источник данных:**", ["🖥 Локальная директория", "☁️ Загрузка ZIP-архива"], index=0)
 
         st.markdown("---")
 
@@ -885,7 +879,7 @@ def main():
             base_dir_input = st.text_input(
                 "**Путь к директории с годами:**",
                 value=r"C:\Users\isaev\Downloads\Профотбор\Реестр профотбор",
-                help="Путь должен содержать папки с годами (например: 2024, 2025)"
+                help="Путь должен содержать папки с годами (например: 2024, 2025)",
             )
 
         with col2:
@@ -905,7 +899,7 @@ def main():
         uploaded_zip = st.file_uploader(
             "**Загрузите ZIP-архив с папками годов**",
             type=["zip"],
-            help="Архив должен содержать папки с годами (например: 2024/, 2025/)"
+            help="Архив должен содержать папки с годами (например: 2024/, 2025/)",
         )
 
         if uploaded_zip:
@@ -936,20 +930,16 @@ def main():
     col1, col2 = st.columns([2, 1])
 
     with col1:
-        year_selected = st.selectbox(
-            "**Выберите год для обработки:**",
-            years,
-            index=0
-        )
+        year_selected = st.selectbox("**Выберите год для обработки:**", years, index=0)
 
     with col2:
         st.metric("📅 Найдено годов", len(years))
 
     # Информация о выбранном годе
-    YEAR_DIR = base_dir / year_selected
+    year_dir = base_dir / year_selected
 
-    if not YEAR_DIR.exists():
-        st.error(f"❌ Папка года не найдена: `{YEAR_DIR}`")
+    if not year_dir.exists():
+        st.error(f"❌ Папка года не найдена: `{year_dir}`")
         return
 
     with st.expander(f"📂 Содержимое папки {year_selected}", expanded=False):
@@ -957,7 +947,7 @@ def main():
             # Список Excel файлов
             excel_files = []
             for ext in CONFIG["ALLOWED_EXTENSIONS"]:
-                excel_files.extend(list(YEAR_DIR.glob(f"*{ext}")))
+                excel_files.extend(list(year_dir.glob(f"*{ext}")))
 
             if excel_files:
                 st.write(f"**Найдено Excel файлов:** {len(excel_files)}")
@@ -965,18 +955,16 @@ def main():
                 # Таблица с файлами
                 files_data = []
                 for file in sorted(excel_files)[:50]:  # Ограничиваем вывод
-                    files_data.append({
-                        "Файл": file.name,
-                        "Размер": f"{file.stat().st_size / 1024:.1f} KB",
-                        "Дата изменения": datetime.fromtimestamp(file.stat().st_mtime).strftime("%d.%m.%Y %H:%M")
-                    })
+                    files_data.append(
+                        {
+                            "Файл": file.name,
+                            "Размер": f"{file.stat().st_size / 1024:.1f} KB",
+                            "Дата изменения": datetime.fromtimestamp(file.stat().st_mtime).strftime("%d.%m.%Y %H:%M"),
+                        }
+                    )
 
                 if files_data:
-                    st.dataframe(
-                        pd.DataFrame(files_data),
-                        use_container_width=True,
-                        hide_index=True
-                    )
+                    st.dataframe(pd.DataFrame(files_data), use_container_width=True, hide_index=True)
 
                     if len(excel_files) > 50:
                         st.info(f"... и еще {len(excel_files) - 50} файлов")
@@ -994,7 +982,7 @@ def main():
 
     # Создаем экземпляр процессора
     try:
-        processor = ExcelFileProcessor(YEAR_DIR, int(year_selected))
+        processor = ExcelFileProcessor(year_dir, int(year_selected))
     except ValueError:
         st.error("❌ Некорректный год!")
         return
@@ -1004,20 +992,20 @@ def main():
 
     with col1:
         if st.button(
-                "📁 Подготовить файлы месяцев",
-                type="primary",
-                use_container_width=True,
-                help="Обработка всех Excel файлов в папке года"
+            "📁 Подготовить файлы месяцев",
+            type="primary",
+            use_container_width=True,
+            help="Обработка всех Excel файлов в папке года",
         ):
             with st.spinner("🔄 Запуск обработки месяцев..."):
                 processor.process_all_months()
 
     with col2:
         if st.button(
-                "📊 Собрать итоговый файл за год",
-                type="secondary",
-                use_container_width=True,
-                help="Объединение обработанных файлов в единый отчет"
+            "📊 Собрать итоговый файл за год",
+            type="secondary",
+            use_container_width=True,
+            help="Объединение обработанных файлов в единый отчет",
         ):
             with st.spinner("🔄 Создание итогового отчета..."):
                 report_path = processor.create_final_report()
@@ -1044,7 +1032,7 @@ def main():
            - Выберите нужный год из списка
 
         3. **Обработка данных**
-           - 📁 **Подготовить файлы месяцев**: 
+           - 📁 **Подготовить файлы месяцев**:
              - Обрабатывает все Excel файлы в папке года
              - Определяет месяц из названия файла
              - Объединяет данные со всех листов (по дням)
@@ -1109,19 +1097,21 @@ def main():
         st.sidebar.subheader("Отладочная информация")
 
         st.sidebar.write("**Текущие параметры:**")
-        st.sidebar.json({
-            "base_dir": str(base_dir) if base_dir else None,
-            "year_selected": year_selected,
-            "year_dir": str(YEAR_DIR) if YEAR_DIR else None,
-            "year_dir_exists": YEAR_DIR.exists() if YEAR_DIR else False,
-            "processed_files_count": len(st.session_state.get('processed_files', [])),
-            "final_report_exists": st.session_state.get('final_report') is not None
-        })
+        st.sidebar.json(
+            {
+                "base_dir": str(base_dir) if base_dir else None,
+                "year_selected": year_selected,
+                "year_dir": str(year_dir) if year_dir else None,
+                "year_dir_exists": year_dir.exists() if year_dir else False,
+                "processed_files_count": len(st.session_state.get("processed_files", [])),
+                "final_report_exists": st.session_state.get("final_report") is not None,
+            }
+        )
 
-        if YEAR_DIR and YEAR_DIR.exists():
-            st.sidebar.write("**Содержимое YEAR_DIR:**")
+        if year_dir and year_dir.exists():
+            st.sidebar.write("**Содержимое year_dir:**")
             try:
-                items = list(YEAR_DIR.iterdir())
+                items = list(year_dir.iterdir())
                 for item in items[:10]:  # Ограничиваем вывод
                     st.sidebar.write(f"- {item.name} ({'📁' if item.is_dir() else '📄'})")
                 if len(items) > 10:
@@ -1133,16 +1123,13 @@ def main():
     # ФУТЕР
     # ==========================
     st.markdown("---")
-    st.caption(
-        "📊 Excel Processor v2.0 | "
-        "Обработка месячных данных в годовые отчеты | "
-        f"© {datetime.now().year}"
-    )
+    st.caption(f"📊 Excel Processor v2.0 | Обработка месячных данных в годовые отчеты | © {datetime.now().year}")
 
     # Очистка временных файлов (если использовался ZIP)
     if temp_dir and temp_dir.exists():
         try:
             import shutil
+
             shutil.rmtree(temp_dir)
             logger.info("Временные файлы очищены")
         except Exception as e:

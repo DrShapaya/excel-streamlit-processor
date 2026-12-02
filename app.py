@@ -1,13 +1,12 @@
-import streamlit as st
-import pandas as pd
-from pathlib import Path
-from datetime import datetime
 import re
+import tempfile
 import warnings
 import zipfile
-import tempfile
-import os
+from datetime import datetime
+from pathlib import Path
 
+import pandas as pd
+import streamlit as st
 
 st.set_page_config(page_title="Excel Processor", layout="wide")
 st.title("📊 Обработка Excel-файлов (Месяцы → Год)")
@@ -19,10 +18,7 @@ st.subheader("1. Выбор директории")
 
 st.subheader("1. Источник данных")
 
-mode = st.radio(
-    "Выберите способ загрузки данных",
-    ["🖥 Локальная директория", "☁️ Загрузка ZIP-архива"]
-)
+mode = st.radio("Выберите способ загрузки данных", ["🖥 Локальная директория", "☁️ Загрузка ZIP-архива"])
 
 base_dir = None
 temp_dir = None
@@ -31,7 +27,7 @@ if mode == "🖥 Локальная директория":
     base_dir_input = st.text_input(
         "Введите путь к основной директории с годами",
         r"C:\Users\isaev\Downloads\Профотбор\Реестр профотбор",
-        help="Путь должен содержать папки с годами (например: 2024, 2025)"
+        help="Путь должен содержать папки с годами (например: 2024, 2025)",
     )
 
     if not base_dir_input:
@@ -45,10 +41,7 @@ if mode == "🖥 Локальная директория":
         st.stop()
 
 else:
-    uploaded_zip = st.file_uploader(
-        "Загрузите ZIP-архив с папками годов (например: 2024/2025)",
-        type=["zip"]
-    )
+    uploaded_zip = st.file_uploader("Загрузите ZIP-архив с папками годов (например: 2024/2025)", type=["zip"])
 
     if not uploaded_zip:
         st.info("Загрузите ZIP-архив для продолжения")
@@ -73,9 +66,18 @@ else:
 KEY_COLUMN = "ФИО"
 
 MONTHS = {
-    "ЯНВАРЬ": 1, "ФЕВРАЛЬ": 2, "МАРТ": 3, "АПРЕЛЬ": 4,
-    "МАЙ": 5, "ИЮНЬ": 6, "ИЮЛЬ": 7, "АВГУСТ": 8,
-    "СЕНТЯБРЬ": 9, "ОКТЯБРЬ": 10, "НОЯБРЬ": 11, "ДЕКАБРЬ": 12
+    "ЯНВАРЬ": 1,
+    "ФЕВРАЛЬ": 2,
+    "МАРТ": 3,
+    "АПРЕЛЬ": 4,
+    "МАЙ": 5,
+    "ИЮНЬ": 6,
+    "ИЮЛЬ": 7,
+    "АВГУСТ": 8,
+    "СЕНТЯБРЬ": 9,
+    "ОКТЯБРЬ": 10,
+    "НОЯБРЬ": 11,
+    "ДЕКАБРЬ": 12,
 }
 MONTH_PATTERN = re.compile("|".join(MONTHS.keys()))
 
@@ -93,8 +95,7 @@ if not base_dir.exists():
     st.stop()
 
 # Ищем папки с годами
-years = [p.name for p in base_dir.iterdir()
-         if p.is_dir() and p.name.isdigit() and len(p.name) == 4]
+years = [p.name for p in base_dir.iterdir() if p.is_dir() and p.name.isdigit() and len(p.name) == 4]
 
 if not years:
     st.warning("В указанной директории не найдено папок с годами (формат: YYYY)")
@@ -167,7 +168,7 @@ with col1:
                 status_text.text(f"Обработка {i + 1}/{len(excel_files)}: {file_path.name}")
 
                 # Очищаем имя файла для поиска месяца
-                name_clean = file_path.stem.split('(')[0].strip().upper()
+                name_clean = file_path.stem.split("(")[0].strip().upper()
                 match = MONTH_PATTERN.search(name_clean)
 
                 if not match:
@@ -215,19 +216,19 @@ with col1:
                         continue
 
                     # Удаляем полностью пустые столбцы
-                    df = df.dropna(axis=1, how='all')
+                    df = df.dropna(axis=1, how="all")
 
                     # Удаляем столбцы с названиями типа "Unnamed"
-                    df = df.loc[:, ~df.columns.str.contains('^Unnamed', na=False)]
+                    df = df.loc[:, ~df.columns.str.contains("^Unnamed", na=False)]
 
                     # Еще раз удаляем полностью пустые столбцы
-                    df = df.dropna(axis=1, how='all')
+                    df = df.dropna(axis=1, how="all")
 
                     # Удаляем столбцы, где все значения - пустые строки
                     for col in df.columns:
                         if df[col].dtype == object:
-                            if df[col].astype(str).str.strip().eq('').all():
-                                df = df.drop(columns=[col], errors='ignore')
+                            if df[col].astype(str).str.strip().eq("").all():
+                                df = df.drop(columns=[col], errors="ignore")
 
                     # Ограничение на максимальное количество столбцов
                     MAX_COLUMNS = 50  # Реалистичное количество для таких данных
@@ -244,15 +245,16 @@ with col1:
                     # Обработка ключевого столбца ФИО
                     if KEY_COLUMN in df.columns:
                         df[KEY_COLUMN] = df[KEY_COLUMN].astype(str).str.strip()
-                        df = df[~df[KEY_COLUMN].isin(['', 'nan', 'NaN', 'None'])]
+                        df = df[~df[KEY_COLUMN].isin(["", "nan", "NaN", "None"])]
                     else:
                         # Поиск похожих столбцов
-                        possible_fio_columns = [col for col in df.columns
-                                                if 'фио' in str(col).lower() or 'ф.и.о' in str(col).lower()]
+                        possible_fio_columns = [
+                            col for col in df.columns if "фио" in str(col).lower() or "ф.и.о" in str(col).lower()
+                        ]
                         if possible_fio_columns:
                             KEY_COLUMN_ACTUAL = possible_fio_columns[0]
                             df[KEY_COLUMN_ACTUAL] = df[KEY_COLUMN_ACTUAL].astype(str).str.strip()
-                            df = df[~df[KEY_COLUMN_ACTUAL].isin(['', 'nan', 'NaN', 'None'])]
+                            df = df[~df[KEY_COLUMN_ACTUAL].isin(["", "nan", "NaN", "None"])]
                         else:
                             continue
 
@@ -260,9 +262,7 @@ with col1:
                     if "Год рождения" in df.columns:
                         try:
                             df["Год рождения"] = pd.to_datetime(
-                                df["Год рождения"],
-                                errors="coerce",
-                                dayfirst=True
+                                df["Год рождения"], errors="coerce", dayfirst=True
                             ).dt.strftime("%d.%m.%Y")
                         except Exception:
                             pass
@@ -340,11 +340,7 @@ with col2:
             # Сортировка по дате
             if "Дата" in result_df.columns:
                 try:
-                    result_df["Дата"] = pd.to_datetime(
-                        result_df["Дата"],
-                        format="%d.%m.%Y",
-                        errors="coerce"
-                    )
+                    result_df["Дата"] = pd.to_datetime(result_df["Дата"], format="%d.%m.%Y", errors="coerce")
                     result_df = result_df.sort_values("Дата")
                     result_df["Дата"] = result_df["Дата"].dt.strftime("%d.%m.%Y")
                 except Exception as e:
@@ -362,7 +358,7 @@ with col2:
                 - Файл: {output_file}
                 - Всего строк: {len(result_df):,}
                 - Всего столбцов: {len(result_df.columns)}
-                - Период: {result_df['Дата'].min() if 'Дата' in result_df.columns else 'N/A'} - {result_df['Дата'].max() if 'Дата' in result_df.columns else 'N/A'}
+                - Период: {result_df["Дата"].min() if "Дата" in result_df.columns else "N/A"} - {result_df["Дата"].max() if "Дата" in result_df.columns else "N/A"}
                 """)
 
                 # Кнопка для скачивания
@@ -371,7 +367,7 @@ with col2:
                         label="📥 Скачать итоговый файл",
                         data=f,
                         file_name=f"ИТОГ_{year_selected}.xlsx",
-                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     )
 
             except Exception as e:
@@ -382,7 +378,7 @@ with col2:
 # ==========================
 st.subheader("📘 Инструкция")
 with st.expander("Как использовать приложение"):
-    st.markdown("""
+    st.markdown(r"""
     1. **Введите путь к основной директории** - папке, содержащей папки с годами (например: `C:\Профотбор\Реестр`)
     2. **Выберите год** из списка доступных
     3. **Нажмите "Подготовить файлы месяцев"** - приложение:

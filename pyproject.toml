@@ -1,0 +1,66 @@
+# Configuration for tooling. This project is not packaged/distributed,
+# so there is intentionally no [project] or [build-system] table.
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+extend-exclude = [
+    ".git",
+    ".venv",
+    "venv38",
+    "build",
+    "dist",
+    # Vendored copy of the Tkinter app frozen into ExcelProcessor.exe.
+    "ExcelProcessor.exe",
+]
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "F",   # pyflakes
+    "W",   # pycodestyle warnings
+    "I",   # import sorting
+    "N",   # PEP 8 naming conventions
+    "B",   # bugbear
+    "C90", # cyclomatic complexity (mccabe)
+]
+ignore = [
+    "E501", # long strings and URLs; the formatter handles code layout
+]
+
+[tool.ruff.lint.mccabe]
+# Ratchet: current maximum is 28 (main / process_all_months). Lower this
+# value whenever those functions are split.
+max-complexity = 28
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+line-ending = "auto"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]
+addopts = [
+    "-n",
+    "auto",
+    "--durations=10",
+    "--cov=app2_0",
+    "--cov-report=term-missing",
+    "--cov-fail-under=10",
+]
+filterwarnings = [
+    "ignore::DeprecationWarning",
+]
+
+[tool.coverage.run]
+source = ["app2_0"]
+
+[tool.coverage.report]
+show_missing = true
+exclude_lines = [
+    "pragma: no cover",
+    "if __name__ == .__main__.:",
+]
