@@ -47,16 +47,20 @@ addopts = [
     "-n",
     "auto",
     "--durations=10",
-    "--cov=app2_0",
+    "--cov=excel_processor",
     "--cov-report=term-missing",
-    "--cov-fail-under=10",
+    "--cov-fail-under=80",
 ]
 filterwarnings = [
     "ignore::DeprecationWarning",
 ]
 
 [tool.coverage.run]
-source = ["app2_0"]
+source = ["excel_processor"]
+omit = [
+    "excel_processor/ui.py",
+    "excel_processor/__init__.py",
+]
 
 [tool.coverage.report]
 show_missing = true
