@@ -65,3 +65,16 @@ python scripts/make_sample_data.py
 - `tests/` — unit- и интеграционные тесты ядра
 - `scripts/` — генератор тестовых данных
 - `.github/workflows/ci.yml` — линтер, форматирование и тесты в CI
+
+## Desktop-версия (exe)
+
+Исходник Tkinter-приложения — `ExcelProcessor.exe/Excel Processor.py`; его
+логика синхронизирована со Streamlit-версией. Бинарник в репозитории — старая
+сборка, после правок его нужно пересобрать:
+
+```bash
+pip install pyinstaller
+pyinstaller --noconfirm --onefile --windowed --name ExcelProcessor "ExcelProcessor.exe/Excel Processor.py"
+```
+
+Готовый файл появится в `dist/ExcelProcessor.exe`.

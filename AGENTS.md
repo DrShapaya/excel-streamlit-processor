@@ -11,8 +11,11 @@ Streamlit-приложение на Python: обрабатывает Excel-фа�
 - `app2_0.py` — совместимый alias, вызывает тот же интерфейс.
 - `excel_processor/core.py` — вся обработка Excel, без Streamlit.
 - `excel_processor/ui.py` — интерфейс Streamlit.
-- `ExcelProcessor.exe/` — вендорная копия Tkinter-приложения и собранный `.exe`
-  (хранится в Git LFS). **Не редактировать и не пересобирать без отдельной задачи.**
+- `ExcelProcessor.exe/Excel Processor.py` — исходник Tkinter-версии; логика
+  синхронизирована с `excel_processor.core`.
+- `ExcelProcessor.exe/ExcelProcessor.exe` — старая сборка (Git LFS). После
+  правок исходника её нужно пересобрать PyInstaller; большие бинарники не
+  коммитить.
 
 Требуется Python 3.11+ (CI использует 3.11).
 
@@ -33,6 +36,7 @@ streamlit run app.py
 ruff check .
 ruff format --check .
 pytest
+python -m py_compile "ExcelProcessor.exe/Excel Processor.py"
 ```
 
 Тесты запускаются через pytest-xdist (`-n auto`), покрытие `excel_processor.core`
