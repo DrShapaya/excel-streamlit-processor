@@ -113,11 +113,14 @@ def clean_dataframe(df: pd.DataFrame) -> pd.DataFrame:
     unnamed_pattern = r'^Unnamed:|^unnamed'
     df = df.loc[:, ~df.columns.astype(str).str.contains(unnamed_pattern, na=False, regex=True)]
 
-    # Удаляем столбцы с пустыми строками
-    str_cols = df.select_dtypes(include=['object']).columns
-    for col in str_cols:
-        if df[col].astype(str).str.strip().eq('').all():
-            df = df.drop(columns=[col], errors='ignore')
+    # Удаляем столбцы с пустыми строками (dtype-agnostic: pandas 2 и 3)
+    for col in list(df.columns):
+        series = df[col]
+        if pd.api.types.is_numeric_dtype(series) or pd.api.types.is_datetime64_any_dtype(series):
+            continue
+        text = series.astype("string").str.strip().fillna("")
+        if text.eq("").all():
+            df = df.drop(columns=[col], errors="ignore")
 
     # Ограничиваем количество столбцов
     if len(df.columns) > CONFIG["MAX_COLUMNS"]:
@@ -180,6 +183,20 @@ def validate_excel_file(file_path: Path) -> Tuple[bool, str]:
         return False, f"Ошибка проверки: {str(e)}"
 
 
+def detect_header_row(excel: pd.ExcelFile, sheet_name: str) -> int:
+    """Поиск строки заголовков в первых 20 строках листа."""
+    try:
+        preview = pd.read_excel(excel, sheet_name=sheet_name, header=None, nrows=20)
+    except Exception:
+        return 0
+
+    for index in range(len(preview)):
+        for value in preview.iloc[index].astype("string").fillna(""):
+            if re.search(r"фио|ф\.?\s*и\.?\s*о", str(value), re.IGNORECASE):
+                return index
+    return 0
+
+
 def extract_zip_to_temp(zip_path: str) -> Optional[Path]:
     """Распаковка ZIP архива во временную директорию"""
     try:
@@ -192,8 +209,7 @@ def extract_zip_to_temp(zip_path: str) -> Optional[Path]:
             raise ValueError(f"Файл не является ZIP архивом: {zip_path}")
 
         # Создаем уникальную временную директорию
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        temp_dir = Path(tempfile.gettempdir()) / f"excel_processor_{timestamp}"
+        temp_dir = Path(tempfile.mkdtemp(prefix="excel_processor_"))
         temp_dir.mkdir(parents=True, exist_ok=True)
 
         logger.info(f"Распаковка ZIP архива в: {temp_dir}")
@@ -279,7 +295,15 @@ class ExcelFileProcessor:
         try:
             date_str = datetime(self.year, month_num, day).strftime("%d.%m.%Y")
             df = sheet_data.copy()
+            original_columns = len(df.columns)
             df = clean_dataframe(df)
+
+            if original_columns > CONFIG["MAX_COLUMNS"] and len(df.columns) == CONFIG["MAX_COLUMNS"]:
+                self.log_message(
+                    f"Лист дня {day}: столбцов было {original_columns}, "
+                    f"оставлены первые {CONFIG['MAX_COLUMNS']}",
+                    "warning",
+                )
 
             if df.empty:
                 return None
@@ -305,11 +329,25 @@ class ExcelFileProcessor:
             birth_date_columns = [col for col in df.columns if 'рожд' in str(col).lower()]
             for col in birth_date_columns:
                 try:
-                    df[col] = pd.to_datetime(
-                        df[col],
-                        errors='coerce',
-                        dayfirst=True
-                    ).dt.strftime("%d.%m.%Y")
+                    series = df[col]
+                    if pd.api.types.is_numeric_dtype(series):
+                        text = series.astype("Int64").astype("string")
+                    else:
+                        text = series.astype("string").str.strip()
+
+                    years = text.str.fullmatch(r"\d{4}").fillna(False).astype(bool)
+                    parsed = pd.Series(pd.NaT, index=df.index, dtype="datetime64[ns]")
+                    if years.any():
+                        parsed.loc[years] = pd.to_datetime(
+                            text.loc[years], format="%Y", errors="coerce"
+                        )
+                    rest = ~years
+                    if rest.any():
+                        parsed.loc[rest] = pd.to_datetime(
+                            text.loc[rest], errors="coerce", dayfirst=True
+                        )
+                    formatted = parsed.dt.strftime("%d.%m.%Y")
+                    df[col] = formatted.where(parsed.notna(), text)
                 except Exception:
                     pass
 
@@ -334,47 +372,41 @@ class ExcelFileProcessor:
                 return None
 
             month_name, month_num = month_info
-
-            try:
-                excel = pd.ExcelFile(file_path, engine='openpyxl')
-            except Exception as e:
-                self.log_message(f"Ошибка чтения Excel файла {file_path.name}: {e}", "error")
-                return None
+            engine = "xlrd" if file_path.suffix.lower() == ".xls" else "openpyxl"
 
             monthly_data = []
             skipped_sheets = []
 
-            for sheet_name in excel.sheet_names:
-                if not sheet_name.isdigit():
-                    skipped_sheets.append(sheet_name)
-                    continue
-
-                try:
-                    day = int(sheet_name)
-                    if not (1 <= day <= 31):
+            with pd.ExcelFile(file_path, engine=engine) as excel:
+                for sheet_name in excel.sheet_names:
+                    if not sheet_name.isdigit():
                         skipped_sheets.append(sheet_name)
                         continue
-                except ValueError:
-                    skipped_sheets.append(sheet_name)
-                    continue
 
-                try:
-                    sheet_df = pd.read_excel(
-                        excel,
-                        sheet_name=sheet_name,
-                        dtype=str,
-                        na_values=['', ' ', 'nan', 'NaN', 'None', 'null']
-                    )
-                except Exception as e:
-                    self.log_message(f"Ошибка чтения листа {sheet_name} в {file_path.name}: {e}", "warning")
-                    skipped_sheets.append(sheet_name)
-                    continue
+                    try:
+                        day = int(sheet_name)
+                        if not (1 <= day <= 31):
+                            skipped_sheets.append(sheet_name)
+                            continue
+                    except ValueError:
+                        skipped_sheets.append(sheet_name)
+                        continue
 
-                processed_df = self.process_sheet(sheet_df, day, month_num)
-                if processed_df is not None:
-                    monthly_data.append(processed_df)
-                else:
-                    skipped_sheets.append(sheet_name)
+                    try:
+                        header = detect_header_row(excel, sheet_name)
+                        sheet_df = pd.read_excel(excel, sheet_name=sheet_name, header=header)
+                    except Exception as e:
+                        self.log_message(
+                            f"Ошибка чтения листа {sheet_name} в {file_path.name}: {e}", "warning"
+                        )
+                        skipped_sheets.append(sheet_name)
+                        continue
+
+                    processed_df = self.process_sheet(sheet_df, day, month_num)
+                    if processed_df is not None:
+                        monthly_data.append(processed_df)
+                    else:
+                        skipped_sheets.append(sheet_name)
 
             if skipped_sheets:
                 self.log_message(f"Пропущено листов в {file_path.name}: {len(skipped_sheets)}", "info")
@@ -383,105 +415,81 @@ class ExcelFileProcessor:
                 result_df = pd.concat(monthly_data, ignore_index=True)
                 self.log_message(f"Обработан файл {file_path.name}: {len(result_df)} строк", "info")
                 return result_df, month_name
-            else:
-                self.log_message(f"Нет данных для обработки в файле {file_path.name}", "warning")
-                return None
+
+            self.log_message(f"Нет данных для обработки в файле {file_path.name}", "warning")
+            return None
 
         except Exception as e:
             self.log_message(f"Критическая ошибка при обработке {file_path.name}: {e}", "error")
             return None
 
     def process_all_months(self) -> Dict[str, Path]:
-        """Обработка всех файлов месяцев в директории"""
-        all_files = []
-        for ext in CONFIG["ALLOWED_EXTENSIONS"]:
-            all_files.extend(list(self.year_dir.glob(f"*{ext}")))
-            all_files.extend(list(self.year_dir.glob(f"*{ext.upper()}")))
+        """Обработка всех файлов месяцев; файлы одного месяца объединяются."""
+        all_files = sorted(
+            (
+                path
+                for path in self.year_dir.iterdir()
+                if path.is_file() and path.suffix.lower() in CONFIG["ALLOWED_EXTENSIONS"]
+            ),
+            key=lambda path: path.name.lower(),
+        )
 
         if not all_files:
             self.log_message(f"В папке {self.year_dir} не найдено Excel файлов", "warning")
             return {}
 
-        month_to_file = {}
-        for file_path in all_files:
-            month_info = self.extract_month_from_filename(file_path.name)
-            if not month_info:
-                continue
-
-            month_name, _ = month_info
-            if month_name in month_to_file:
-                existing_file = month_to_file[month_name]
-                existing_ext = existing_file.suffix.lower()
-                current_ext = file_path.suffix.lower()
-
-                if (current_ext == '.xlsx' and existing_ext == '.xls') or \
-                        (current_ext == existing_ext and
-                         file_path.stat().st_mtime > existing_file.stat().st_mtime):
-                    self.log_message(f"Выбран {file_path.name} вместо {existing_file.name} для месяца {month_name}",
-                                     "info")
-                    month_to_file[month_name] = file_path
-            else:
-                month_to_file[month_name] = file_path
-
-        month_order = list(CONFIG["MONTHS"].keys())
-        sorted_files = []
-        for month in month_order:
-            if month in month_to_file:
-                sorted_files.append(month_to_file[month])
-
-        if not sorted_files:
-            self.log_message(f"Не найдено файлов с названиями месяцев", "warning")
-            return {}
-
         output_dir = self.year_dir / str(self.year)
         output_dir.mkdir(exist_ok=True)
 
-        results = {}
+        # Удаляем результаты прошлого запуска, чтобы старые месяцы не попали в отчёт
+        for pattern in ("Результат_*.xlsx", "ИТОГ_*.xlsx"):
+            for stale in output_dir.glob(pattern):
+                try:
+                    stale.unlink()
+                except OSError:
+                    pass
+
+        by_month: Dict[str, List[pd.DataFrame]] = {}
         processed_count = 0
         failed_count = 0
+        total = len(all_files)
 
-        for i, file_path in enumerate(sorted_files):
-            self.update_progress(i + 1, len(sorted_files), f"Обработка: {file_path.name}")
-
-            month_info = self.extract_month_from_filename(file_path.name)
-            if not month_info:
-                continue
-
-            month_name, _ = month_info
+        for i, file_path in enumerate(all_files):
+            self.update_progress(i + 1, total, f"Обработка: {file_path.name}")
             result = self.process_month_file(file_path)
-
             if result:
-                result_df, processed_month_name = result
-
-                if month_name != processed_month_name:
-                    self.log_message(f"Несоответствие месяцев: {month_name} != {processed_month_name}", "warning")
-
-                output_file = output_dir / f"Результат_{month_name}.xlsx"
-                try:
-                    result_df.to_excel(output_file, index=False, engine='openpyxl')
-                    results[month_name] = output_file
-                    processed_count += 1
-                    self.log_message(f"✅ Сохранен: {output_file.name}", "success")
-                except Exception as e:
-                    self.log_message(f"Ошибка сохранения {output_file}: {e}", "error")
-                    failed_count += 1
+                result_df, month_name = result
+                by_month.setdefault(month_name, []).append(result_df)
+                processed_count += 1
             else:
                 failed_count += 1
                 self.log_message(f"⚠️ Не удалось обработать: {file_path.name}", "warning")
 
+        results: Dict[str, Path] = {}
+        for month in CONFIG["MONTHS"]:
+            frames = by_month.get(month)
+            if not frames:
+                continue
+            if len(frames) > 1:
+                self.log_message(f"Месяц {month}: объединено файлов — {len(frames)}", "info")
+            output_file = output_dir / f"Результат_{month}.xlsx"
+            try:
+                pd.concat(frames, ignore_index=True, sort=False).to_excel(
+                    output_file, index=False, engine="openpyxl"
+                )
+                results[month] = output_file
+                self.log_message(f"✅ Сохранен: {output_file.name}", "success")
+            except Exception as e:
+                self.log_message(f"Ошибка сохранения {output_file}: {e}", "error")
+
         self.processed_files = list(results.values())
 
         if processed_count > 0:
-            expected_months = 12
-            if processed_count != expected_months:
-                self.log_message(f"⚠️ Обработано {processed_count} месяцев вместо {expected_months}", "warning")
-
-            self.log_message(f"""
-            🎉 **Обработка завершена!**
-            - ✅ Успешно обработано: **{processed_count}** файлов
-            - ⚠️ Не обработано: **{failed_count}** файлов
-            - 📁 Результаты сохранены в: `{output_dir}`
-            """, "success")
+            self.log_message(
+                f"Обработка завершена: файлов обработано — {processed_count}, "
+                f"пропущено — {failed_count}, месяцев — {len(results)}",
+                "success",
+            )
         else:
             self.log_message("❌ Не удалось обработать ни одного файла", "error")
 
